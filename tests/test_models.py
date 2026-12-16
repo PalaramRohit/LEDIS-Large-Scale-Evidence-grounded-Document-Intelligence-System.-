@@ -94,6 +94,12 @@ def test_coverage_and_result():
             ProcessingCoverage(**{**counts, **bad})
 
 
-def test_no_fake_processing():
-    with pytest.raises(NotImplementedError):
-        process_documents(["scan.pdf"], collection_id="run")
+def test_no_fake_processing(tmp_path):
+    from core.config import Config
+    cfg = Config(database_path=tmp_path / "ledis.sqlite3", upload_dir=tmp_path / "uploads")
+    result = process_documents(["scan.pdf"], collection_id="run", config=cfg)
+    assert isinstance(result, PipelineResult)
+    assert result.collection_id == "run"
+    assert result.coverage.documents_total == 0
+    assert result.coverage.pages_total == 0
+    assert result.error_count == 1

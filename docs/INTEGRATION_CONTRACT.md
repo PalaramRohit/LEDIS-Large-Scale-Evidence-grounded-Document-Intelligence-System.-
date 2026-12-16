@@ -412,6 +412,14 @@ The result contains only `collection_id`, `coverage` and `error_count`. Error
 count is the number of error records across all scopes. A single failed page
 may have multiple errors. Inspect coverage and errors before presenting results.
 
+Deferred Sprint 4 limitations:
+- `P2-02`: `FactLocation` character offsets and table cell coordinates remain
+  stage-level outputs in `FactExtractionResult.locations` and are not persisted
+  in SQLite (`schema.sql` has no locations table).
+- `P3-01`: Initial collection, document, and ingestion-error registration in
+  `process_documents` executes as three short transactions rather than one
+  combined registration transaction.
+
 ## Record reference
 
 Records are frozen Pydantic v2 models. Unknown fields are rejected. IDs are
