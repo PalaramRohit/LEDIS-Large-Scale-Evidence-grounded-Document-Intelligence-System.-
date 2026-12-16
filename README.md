@@ -2,11 +2,13 @@
 
 Large-Scale, Evidence-Grounded Document Intelligence System
 
-Sprint 3 adds [deterministic fact preservation](docs/INTEGRATION_CONTRACT.md#deterministic-fact-preservation)
-after [PDF ingestion](docs/INTEGRATION_CONTRACT.md#pdf-ingestion) and
-[parallel extraction](docs/INTEGRATION_CONTRACT.md#parallel-extraction). The
-three stages run independently of SQLite. The dashboard, full pipeline and
-repository CRUD remain pending.
+Sprint 0–7 complete Developer A's deterministic document-processing backend:
+[PDF ingestion](docs/INTEGRATION_CONTRACT.md#pdf-ingestion),
+[parallel extraction](docs/INTEGRATION_CONTRACT.md#parallel-extraction),
+[deterministic fact preservation](docs/INTEGRATION_CONTRACT.md#deterministic-fact-preservation),
+page-local chunking, coverage aggregation, SQLite persistence (`SqliteCollectionReader`),
+and the synchronous pipeline (`process_documents` / `resume_collection`).
+Developer B's `intelligence/` modules and Streamlit dashboard (`app.py`) remain pending.
 
 ## Quick start
 
@@ -136,7 +138,9 @@ Keep `OPENAI_API_KEY` in the environment and select an
 
 ## Developer handoff
 
+- [Developer A handover](docs/HANDOVER.md) summarizes backend APIs, SQLite access, and Developer B integration.
+- [Validation report](docs/VALIDATION_REPORT.md) records controlled accuracy and scalability benchmarks.
 - [Integration contract](docs/INTEGRATION_CONTRACT.md) describes record fields,
-  citation keys, example usage and which APIs are callable today.
+  citation keys, example usage and callable APIs.
 - [Architecture](docs/ARCHITECTURE.md) describes ownership and persistence.
 - [Engineering instructions](AGENTS.md) apply across sprints.
