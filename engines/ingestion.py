@@ -9,16 +9,15 @@ import stat
 from collections.abc import Iterable
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
 from uuid import uuid4
 
 import pymupdf
 
 from core.config import Config
 from core.models import Contract, DocumentRecord, NonBlank, ProcessingError
+from engines import _PDF_LOCK
 
 logger = logging.getLogger(__name__)
-_PDF_LOCK = Lock()  # Serialize PyMuPDF access across ingestion threads.
 
 
 class IngestionResult(Contract):

@@ -27,6 +27,8 @@ def test_environment(monkeypatch, tmp_path):
 @pytest.mark.parametrize("settings", [
     {"max_workers": 0}, {"chunk_size": 10, "chunk_overlap": 10},
     {"chunk_overlap": -1}, {"openai_max_concurrency": 0}, {"ocr_dpi": 0},
+    {"extraction_batch_size": 0}, {"ocr_image_fraction": 1.2}, {"ocr_min_chars": -1},
+    {"ocr_timeout_seconds": 0}, {"ocr_max_pixels": 0},
 ])
 def test_invalid_settings(settings):
     with pytest.raises(ValidationError):

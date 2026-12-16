@@ -9,7 +9,7 @@ is required.
 | Module | Owner | Role |
 | --- | --- | --- |
 | core | A, shared with B | Configuration, contracts, errors and pipeline signature |
-| engines | A | PDF ingestion. Extraction, deterministic facts, chunking and coverage are planned |
+| engines | A | PDF ingestion and extraction. Deterministic facts, chunking and coverage are planned |
 | repository | A | SQLite bootstrap and the reader protocol for B |
 | intelligence | B | Future hybrid retrieval, summarization, contradictions, Q&A, verification and numerical analytics |
 | app.py | B | Future Streamlit dashboard |
@@ -19,6 +19,27 @@ above the engines and storage layer. Intelligence should depend on the reader
 protocol and shared records. The [contract](INTEGRATION_CONTRACT.md) defines
 the public API and scope of this sprint. Ingestion runs independently today
 and stores PDF snapshots and JSON metadata under the upload directory.
+Extraction reads these snapshots and returns validated records to the caller.
+
+## Extraction in Sprint 2
+
+The coordinator splits each document into consecutive ranges and submits up to
+two batches per worker, including completed batches awaiting earlier results.
+It drains futures in submission order. A slow batch can delay delivery, but
+later results cannot accumulate without bound. The coordinator retains one
+document descriptor per unique citation source for duplicate detection.
+
+Workers use the spawn start method. Each opens its own PyMuPDF and pdfplumber
+handles per range. A process-local lock also serializes PyMuPDF use during
+ingestion and local retries. Workers receive no database connection or API
+key in the settings object. OCR uses a per-page external Tesseract process.
+The pixel budget limits rendered image size and the timeout limits Tesseract
+execution. Neither limits total PDF parser time or process memory.
+
+Consume the iterator to completion, or close it to cancel queued jobs and
+wait for active workers. A failed job produces a failed record and error for
+each expected page. Retry with the original citation key. The coordinator
+will handle persistence and decide which results to replace in a later sprint.
 
 ## Planned execution
 

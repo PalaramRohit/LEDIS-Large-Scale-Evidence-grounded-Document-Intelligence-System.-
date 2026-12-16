@@ -54,7 +54,7 @@ for error in batch.errors:
 ```
 
 For a single file use `ingest_documents(Path("report.pdf"))`. Each output tuple
-preserves input order. Pass `batch.documents` directly to the future extraction
+preserves input order. Pass `batch.documents` directly to the extraction
 stage. Each DocumentRecord has a positive page count and an absolute stored
 PDF path. The derived `total_pages` property sums newly accepted pages only.
 
@@ -99,6 +99,122 @@ index, path and reason. No document or page key exists for these failures.
 The engine rejects empty files, non-PDFs, PDFs requiring a password or parser
 repair, and zero-page documents. Inspection reads the catalog and metadata.
 Damage inside individual page streams may only surface during extraction.
+
+## Parallel extraction
+
+Import the following functions from `engines.extraction`. They use
+`Config.from_env()` when config is omitted. Keep process creation inside
+the main guard of an importable Python script on Windows and Linux.
+
+```python
+from contextlib import closing
+from engines.ingestion import ingest_documents, recover_documents
+from engines.extraction import iter_extraction_batches
+
+
+def main():
+    inputs = ingest_documents(["report.pdf", "annex.pdf"], collection_id="review")
+    for issue in inputs.errors:
+        print(issue.message)
+    # Include previously published PDFs when resuming the same collection.
+    documents = recover_documents(inputs.collection_id) if inputs.duplicates else inputs.documents
+    with closing(iter_extraction_batches(documents)) as batches:
+        for batch in batches:
+            print(batch.stats, batch.duration_seconds)
+            for page in batch.pages:
+                print(page.document_id, page.page_number, page.extraction_method)
+            for table in batch.tables:
+                print(table.table_id, table.page_number, len(table.rows))
+            for issue in batch.errors:
+                print(issue.document_id, issue.page_number, issue.stage, issue.message)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+| Interface | Return value and cost |
+| --- | --- |
+| `iter_extraction_batches(documents, *, config=None)` | Iterator of ExtractionResult batches. Consume and persist each before requesting more. Each duration measures the worker's batch time. |
+| `extract_documents(documents, *, config=None)` | One ExtractionResult holding the entire collection in memory. Wall time includes scheduling and shutdown. |
+| `extract_page(document, page_number, *, config=None)` | One ExtractionResult for a single local retry. Requires a valid 1-based number. |
+
+Both collection interfaces take an iterable of DocumentRecord values from
+ingestion or recovery. They preserve input order, then ascending original page
+number. Repeated identical records are skipped. Conflicting records with the
+same collection and document IDs raise ValueError. A missing or zero page
+count produces a document error without inventing a page. Use validated,
+unchanged snapshots. Recovery checks stored checksums before extraction.
+
+### Results and retries
+
+ExtractionResult contains tuples `pages`, `tables`, `errors` of the shared
+PageRecord, TableRecord and ProcessingError types, and `duration_seconds`.
+The derived properties `stats` and `partial_pages` are available in Python.
+Join each page to errors by the full citation key. Preserve the error records
+along with all available evidence.
+
+| Outcome | Stored status | Meaning |
+| --- | --- | --- |
+| Successful | processed | No extraction error, including a legitimate blank page |
+| Partial | processed | Page has a stage error, for example OCR or table failure with available native text |
+| Failed | failed | Page text unavailable due to a document, worker, native or required OCR failure |
+
+The disjoint counts `successful_pages`, `partial_pages` and `failed_pages` sum
+to the number of returned pages. Partial pages are a subset of processed pages
+in the shared contract. Method counts include `native_pages`, `ocr_pages` and
+`blank_pages`. A mixed page counts toward both native and OCR if OCR succeeds.
+`ocr_failures` includes disabled or unavailable OCR on a candidate page.
+The method is `native`, `ocr`, `native+ocr`, `blank` or null on failure.
+
+Errors use stages `document`, `worker`, `native`, `tables` and `ocr`. Failed
+workers yield an error for every page in their range. Replace the page and
+its related records together on retry. Error IDs are deterministic by citation
+and stage, table IDs by citation and table position. No SQLite writes occur here.
+
+### Detection and resource settings
+
+Use the corresponding `LEDIS_` variables in [.env.example](../.env.example).
+
+| Config field | Default | Effect |
+| --- | --- | --- |
+| extraction_parallel | true | Set false or max_workers to 1 for sequential execution |
+| max_workers | Up to 4 CPUs | Process count, capped at 61 on Windows |
+| extraction_batch_size | 32 | Maximum pages per job, with at most two jobs per worker in flight |
+| ocr_enabled | true | Enable recognition on candidate pages |
+| ocr_min_chars | 20 | Fewer native alphanumeric characters trigger OCR if an image is present |
+| ocr_image_fraction | 0.35 | Trigger OCR when summed visible image areas reach this fraction of the page |
+| ocr_dpi | 300 | Grayscale render resolution |
+| ocr_max_pixels | 16000000 | Reject oversized OCR renders before allocation |
+| ocr_timeout_seconds | 30 | Per-page Tesseract timeout |
+| tesseract_cmd / ocr_language | Local Windows virtual environment or PATH / eng | Override the executable with LEDIS_TESSERACT_CMD |
+
+PyMuPDF text is preserved verbatim. OCR adds lines after matching native
+lines by whitespace-normalized equality and occurrence count. OCR can still
+misread numbers or duplicate differently wrapped text. An empty page without
+images, text or vector marks needs no OCR. Vector outlines without readable
+text can trigger OCR. Logos, photos and overlapping images can trigger false
+positives. An empty OCR response produces an explicit error.
+
+pdfplumber uses default line-based table detection in page order. Empty
+strings and null cells remain distinct. Merged cells, borderless tables and
+complex layouts can be missed or segmented incorrectly. OCR supplies text
+only. Scanned table structure is not reconstructed.
+
+### Sprint 3 handoff for overlapping evidence
+
+PyMuPDF can return a table's text in PageRecord.text while pdfplumber returns
+the same cells in TableRecord.rows. For example, a value of `12.50` in a row
+can also appear as a line on the same page. These two representations do not
+by themselves establish two independent facts.
+
+Compare candidates within the full citation key. Match the raw occurrence
+using the surrounding text, row and column labels, units, period and qualifiers
+where available. When the same occurrence is established, count it once and
+retain the original evidence and table provenance. Avoid merging on a bare
+number or normalized value. Equal amounts in different rows may be distinct.
+The current records have no cell-to-text offsets. Preserve ambiguous occurrences
+for review instead of silently suppressing them.
 
 ## Planned pipeline
 
@@ -176,6 +292,30 @@ supporting evidence.
 - If total is zero, no page success percentage is defined. If any document
   has unknown size, label a percentage as applying to known pages only.
   Processing coverage cannot establish fact recall or evidence accuracy.
+
+### Sprint 6 calculation rules
+
+Use the latest persisted outcome per (collection_id, document_id, page_number).
+When replacing a page after retry, retire its superseded extraction errors
+in the same transaction. Historical failures must not mark a successful retry
+partial. Join current errors on all three fields and restrict this calculation
+to the extraction stages `document`, `worker`, `native`, `tables` and `ocr`.
+Document-only errors have no page key. Report them separately.
+
+1. Count failed page records once, regardless of error count.
+2. Count processed pages with at least one matching extraction error as partial.
+   Use EXISTS or distinct page keys so multiple errors do not increase the count.
+3. Count the other processed pages, including confirmed blank pages, as fully
+   successful. The shared `pages_processed` count includes both full and partial.
+4. Derive pending pages from known totals minus processed and failed pages.
+   Sum known lengths once per document, excluding repeated copies and retries.
+5. Report full and partial counts alongside ProcessingCoverage. For a positive
+   known total, full success rate is full / total, processed rate is
+   (full + partial) / total and attempted rate is (full + partial + failed) / total.
+   Never add partial pages to `pages_processed` a second time.
+
+For example, one fully successful page, one partial page with two errors and
+one failed page give two processed pages out of three and one full success.
 
 ## Repository access
 

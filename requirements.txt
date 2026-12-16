@@ -1,4 +1,7 @@
-# Foundation, PDF ingestion and tests.
+# Foundation, PDF ingestion, extraction and tests.
 pydantic>=2.10,<3
 PyMuPDF>=1.24.3,<2
+pdfplumber>=0.11.4,<0.12
+pytesseract>=0.3.13,<0.4
+Pillow>=10
 pytest>=8,<10
