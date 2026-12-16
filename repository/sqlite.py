@@ -73,6 +73,58 @@ class SqliteRepository:
                 conn.rollback()
                 raise
 
+    def register_collection(
+        self,
+        collection_id: str,
+        documents: Iterable[DocumentRecord] = (),
+        errors: Iterable[ProcessingError] = (),
+    ) -> None:
+        """Atomically register a collection, its documents, and initial ingestion errors."""
+        docs = list(documents)
+        errs = list(errors)
+        with _WRITER_LOCK, closing(_connect(self._path)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    "INSERT OR IGNORE INTO collections(collection_id) VALUES (?)",
+                    (collection_id,),
+                )
+                for doc in docs:
+                    if doc.collection_id != collection_id:
+                        raise ValueError(f"Document {doc.document_id} belongs to {doc.collection_id!r}, expected {collection_id!r}")
+                    conn.execute(
+                        """
+                        INSERT INTO documents(collection_id, document_id, source_path, page_count)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(collection_id, document_id) DO UPDATE SET
+                            source_path = excluded.source_path,
+                            page_count = excluded.page_count
+                        """,
+                        (doc.collection_id, doc.document_id, doc.source_path, doc.page_count),
+                    )
+                for err in errs:
+                    if err.collection_id != collection_id:
+                        raise ValueError(f"Error {err.error_id} belongs to {err.collection_id!r}, expected {collection_id!r}")
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO processing_errors
+                            (collection_id, error_id, document_id, page_number, stage, message)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            err.collection_id,
+                            err.error_id,
+                            err.document_id,
+                            err.page_number,
+                            err.stage,
+                            err.message,
+                        ),
+                    )
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+
     def upsert_documents(self, documents: Iterable[DocumentRecord]) -> None:
         docs = list(documents)
         if not docs:

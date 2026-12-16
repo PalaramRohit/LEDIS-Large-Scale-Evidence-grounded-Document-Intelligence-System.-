@@ -400,25 +400,38 @@ def process_documents(
     collection_id: str | None = None,
     config: Config | None = None,
 ) -> PipelineResult: ...
+
+def resume_collection(
+    collection_id: str,
+    *,
+    retry_failed: bool = True,
+    retry_partial: bool = False,
+    config: Config | None = None,
+) -> PipelineResult: ...
 ```
 
-The import path is `core.pipeline.process_documents`. Calling it currently raises
-`NotImplementedError` without opening files. The planned synchronous call will
-use `Config.from_env()` when config is omitted. Each invocation creates a new
-collection. Omit the ID to generate one. A supplied ID must be unused to avoid
-mixing runs. Keep the same database configuration when opening the reader.
+`core.pipeline.process_documents` uses `Config.from_env()` when `config` is
+omitted. Each invocation creates a new collection, atomically registering the
+collection, ingested documents, and initial ingestion errors in one SQLite
+transaction. Omit `collection_id` to generate one; a supplied ID must be unused
+in both SQLite and `upload_dir` to avoid mixing runs. Keep the same database
+configuration when opening `CollectionReader`.
+
+`core.pipeline.resume_collection` recovers validated upload snapshots via
+`recover_documents`, inspects persisted page outcomes and extraction-stage
+errors, and selectively re-extracts only pending pages (`status is None`),
+failed pages (when `retry_failed=True`), and partial pages (when
+`retry_partial=True`) without reparsing already-clean pages, returning the
+updated `PipelineResult`.
 
 The result contains only `collection_id`, `coverage` and `error_count`. Error
 count is the number of error records across all scopes. A single failed page
 may have multiple errors. Inspect coverage and errors before presenting results.
 
-Deferred Sprint 4 limitations:
+Deferred limitations:
 - `P2-02`: `FactLocation` character offsets and table cell coordinates remain
   stage-level outputs in `FactExtractionResult.locations` and are not persisted
   in SQLite (`schema.sql` has no locations table).
-- `P3-01`: Initial collection, document, and ingestion-error registration in
-  `process_documents` executes as three short transactions rather than one
-  combined registration transaction.
 
 ## Record reference
 
