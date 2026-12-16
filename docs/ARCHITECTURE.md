@@ -9,7 +9,7 @@ is required.
 | Module | Owner | Role |
 | --- | --- | --- |
 | core | A, shared with B | Configuration, contracts, errors and pipeline signature |
-| engines | A | PDF ingestion and extraction. Deterministic facts, chunking and coverage are planned |
+| engines | A | PDF ingestion, extraction and deterministic facts. Chunking and coverage are planned |
 | repository | A | SQLite bootstrap and the reader protocol for B |
 | intelligence | B | Future hybrid retrieval, summarization, contradictions, Q&A, verification and numerical analytics |
 | app.py | B | Future Streamlit dashboard |
@@ -40,6 +40,14 @@ Consume the iterator to completion, or close it to cancel queued jobs and
 wait for active workers. A failed job produces a failed record and error for
 each expected page. Retry with the original citation key. The coordinator
 will handle persistence and decide which results to replace in a later sprint.
+
+## Fact preservation in Sprint 3
+
+Process the pages and tables from one extraction batch together. The
+deterministic stage scans the page text and each table cell, preserves source
+locations, and compares complete rows against a page-local line index.
+The caller owns result consumption. No parser handles, network operations or
+database connections are needed for fact extraction.
 
 ## Planned execution
 

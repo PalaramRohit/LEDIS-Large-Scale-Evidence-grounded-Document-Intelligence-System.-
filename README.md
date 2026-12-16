@@ -2,10 +2,11 @@
 
 Large-Scale, Evidence-Grounded Document Intelligence System
 
-Sprint 2 adds [parallel extraction](docs/INTEGRATION_CONTRACT.md#parallel-extraction)
-to [PDF ingestion](docs/INTEGRATION_CONTRACT.md#pdf-ingestion). Both stages
-run independently of SQLite. The dashboard, full pipeline and repository CRUD
-remain pending.
+Sprint 3 adds [deterministic fact preservation](docs/INTEGRATION_CONTRACT.md#deterministic-fact-preservation)
+after [PDF ingestion](docs/INTEGRATION_CONTRACT.md#pdf-ingestion) and
+[parallel extraction](docs/INTEGRATION_CONTRACT.md#parallel-extraction). The
+three stages run independently of SQLite. The dashboard, full pipeline and
+repository CRUD remain pending.
 
 ## Quick start
 
@@ -114,6 +115,17 @@ with two spawned workers and four one-page batches. Both runs returned pages
 in order with no remaining child processes. Keep pool invocation inside the
 main guard when integrating extraction. This check covers the script runner
 and rerun behavior only. Streamlit is optional for the extraction library.
+
+## Fact preservation benchmark
+
+Run `python -m benchmarks.fact_preservation` to score the small labeled
+fixture and separately time 1,000 synthetic pages with overlapping table
+rows in 25-page batches. The timer excludes input generation, PDF extraction
+and storage. The fixture compares exact raw expressions, normalized values,
+units and conditions with multiplicity. A separate context score also checks
+metrics, periods, verbatim evidence, cell coordinates and native text spans.
+These small fixtures measure only the labeled examples. Repeat the benchmark
+on the same machine to assess run-to-run variation.
 
 ## Later dependencies
 

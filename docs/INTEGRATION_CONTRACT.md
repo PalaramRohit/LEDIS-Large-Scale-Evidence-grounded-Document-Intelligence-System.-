@@ -201,20 +201,189 @@ strings and null cells remain distinct. Merged cells, borderless tables and
 complex layouts can be missed or segmented incorrectly. OCR supplies text
 only. Scanned table structure is not reconstructed.
 
-### Sprint 3 handoff for overlapping evidence
+## Deterministic fact preservation
+
+Import these functions from `engines.fact_preservation`.
+
+```python
+def extract_facts(pages, tables=(), *, config=None) -> FactExtractionResult: ...
+def iter_fact_batches(batches, *, config=None) -> Iterator[FactExtractionResult]: ...
+```
+
+Pass iterables of PageRecord and TableRecord from the same extraction batch.
+Both functions accept the shared Config for pipeline compatibility. The rules
+are fixed, local and independent of configuration. No API key is needed.
+
+```python
+from decimal import Decimal
+from core.models import FactRecord, PageRecord
+from engines.fact_preservation import extract_facts
+
+page = PageRecord(collection_id="run", document_id="budget", page_number=7,
+                  status="processed", text="Revenue: ₹1,250 crore")
+result = extract_facts([page])
+fact, = result.facts
+assert isinstance(fact, FactRecord)
+assert fact.metric == "Revenue" and fact.unit == "INR"
+assert fact.raw_value == "₹1,250 crore"
+assert Decimal(fact.normalized_value) == Decimal("12500000000")
+assert fact.verification_status == "unverified"
+pos = result.locations[fact.fact_id]
+assert page.text[pos.start:pos.end] == fact.raw_value
+```
+
+### Incremental consumption
+
+The following consumer runs inside a guarded main function, after ingestion
+or recovery. It keeps both extraction and fact errors visible to the caller.
+
+```python
+from contextlib import closing
+from engines.extraction import iter_extraction_batches
+from engines.fact_preservation import extract_facts
+
+def process_fact_batches(documents, config):
+    with closing(iter_extraction_batches(documents, config=config)) as batches:
+        for batch in batches:
+            result = extract_facts(batch.pages, batch.tables, config=config)
+            for error in (*batch.errors, *result.errors):
+                print(error.stage, error.document_id, error.page_number, error.message)
+            yield result
+```
+
+Alternatively, `iter_fact_batches(batches)` yields one result for each
+ExtractionResult when the caller already handles upstream errors. Keep a
+page and its tables together. There is no deduplication across calls.
+Exact repeated inputs with the same source key are processed once per call.
+Different versions of the same page or table key raise ValueError. Choose
+the current retry result before calling the engine.
+
+FactExtractionResult includes `facts`, `locations`, `errors`, `stats` and
+`duration_seconds`. Stats report unique pages and tables, validated candidates,
+duplicates_suppressed, facts_extracted and errors. Counts describe this batch
+only. Candidate-level normalization or validation exceptions produce
+ProcessingError records with stage `fact_preservation` and position details.
+Keep these separate from Sprint 2 page outcomes. A failed page may still
+have usable table cells. An empty result cannot establish absence of facts.
+
+### Value conventions
+
+Each record keeps its original `raw_value` and `extraction_method="deterministic"`.
+Verification stays `unverified`. The string in `normalized_value` must be
+interpreted together with `unit` and `condition`.
+
+| Expression | Normalized value | Unit | Interpretation |
+| --- | --- | --- | --- |
+| ₹1,250 crore | 12500000000 | INR | One crore is ten million |
+| USD 2.5 million | 2500000 | USD | Base currency units |
+| (GBP 12.30) | -12.30 | GBP | Accounting negative in monetary context |
+| 18.5% | 18.5 | % | Percentage, not a fraction |
+| 2 percentage points | 2 | pp | Absolute change in percentage points |
+| 250 basis points | 250 | bps | No conversion |
+| at least 25 MW | 25 | MW | Lower threshold, condition is `at least` |
+| must not exceed 5% | 5 | % | Upper limit, condition is `must not exceed` |
+| USD 500,000 to USD 1 million | 500000..1000000 | USD | Each endpoint has its own magnitude |
+| €1.234,56 | null | EUR | Unsupported decimal convention, preserve the complete token |
+| within 30 days | 30 | days | Duration limit, condition is `within` |
+| 5–10 km | 5..10 | km | Two endpoints in source order |
+| 31 December 2025 | 2025-12-31 | date | ISO calendar date |
+| 03/04/2025 | null | date | Ambiguous day and month |
+| FY2024–25 | FY2024–25 | period | No inferred start or end date |
+
+Grouping marks are removed and explicit magnitudes are applied by shifting
+the Decimal exponent, including lakh (10⁵) and crore (10⁷). INR, USD, EUR and
+GBP codes and common symbols are supported. Bare `$` remains `$` because its
+currency is ambiguous. Currency conversion is never performed. Other units
+include kg, km, MW, kWh and tonnes. Case distinguishes `mW` from `MW` and
+`mWh` from `MWh`. Durations retain their source time unit. The abbreviation
+`cr` means crore. A standalone monetary amount in parentheses, a monetary
+cell, or an explicit accounting label such as `Loss:` supports a negative
+interpretation. Prose asides and conflicting signs retain a null value.
+
+Inspect `condition` **before** using a scalar. It preserves explicit comparison,
+deadline and approximation markers. A qualified value is not an exact
+observation. Numeric and date ranges use `start..end`. A trailing scale in
+`USD 10–12 million` applies to both short endpoints. A repeated currency
+prefix, a grouped first number, or a first number with more than three
+integer digits keeps its own scale. An unmarked short second endpoint
+after a scaled first one, as in `USD 10 million to 12`, is ambiguous and
+keeps a null value. Ambiguous dates,
+invalid calendar dates and mixed-unit ranges can have a null normalized value.
+Year and reporting-period labels use `year` and `period`. No fiscal calendar
+is assumed. Explicit prose metric labels are recognized from a small vocabulary.
+Unsupported fields, including entity, remain null.
+
+### Evidence and identity
+
+Fact IDs identify **source occurrences**. They are deterministic UUID5 hex
+strings derived from the collection, document, page, table ID and cell
+coordinates where applicable, character offsets and exact raw expression.
+Repeated occurrences at distinct offsets remain distinct. Metric, period,
+unit, normalized value and surrounding evidence are outside that key.
+For example, correcting the header above an unchanged `5` from `USD million`
+to `EUR billion` can change its interpretation while preserving the ID.
+Changing an offset or the matched expression can produce a new ID.
+
+On retry, the coordinator must replace the current page's complete fact set
+for `(collection_id, document_id, page_number)` in one transaction. Include
+the page's tables in extraction. Replace changed rows even when IDs match,
+remove obsolete rows even when the new set is empty, and replace associated
+locations and current fact-stage errors. Invalidate stale verification and
+dependent results when evidence or interpretation changes. Do not append
+retry outputs, ignore key conflicts, or sum overlapping batch counts.
+The caller chooses the authoritative page version before replacement.
+
+Processed text is scanned line by line. Evidence is the
+verbatim line or source cell. When matching a single-value cell to a longer
+native line, the longer line is retained. Table row labels and column headings
+can supply a metric, period or unit, including declarations such as
+`Revenue (INR crore)` or a leading `Amounts in INR crore` row.
+For dimension columns such as `Company` or `Region`, measure names come
+from column headings. A year-shaped measure under a reporting period
+remains a measure. A year header itself never inherits a monetary scale.
+
+`locations[fact_id]` records zero-based, end-exclusive Python character offsets
+`start` and `end` in PageRecord.text or the original table cell. Table positions
+include `table_id`, 1-based `row` and `column`, and optional `unit_source`.
+For a suppressed native occurrence, `native_span` preserves the page-text
+offset pair as well. Use these references to inspect the original labels.
+The location index is a stage result outside the shared FactRecord and SQL
+schema. Retain it separately if exact offsets are needed after handoff.
+
+### Overlap rules and limitations
 
 PyMuPDF can return a table's text in PageRecord.text while pdfplumber returns
 the same cells in TableRecord.rows. For example, a value of `12.50` in a row
 can also appear as a line on the same page. These two representations do not
 by themselves establish two independent facts.
 
-Compare candidates within the full citation key. Match the raw occurrence
-using the surrounding text, row and column labels, units, period and qualifiers
-where available. When the same occurrence is established, count it once and
-retain the original evidence and table provenance. Avoid merging on a bare
-number or normalized value. Equal amounts in different rows may be distinct.
-The current records have no cell-to-text offsets. Preserve ambiguous occurrences
-for review instead of silently suppressing them.
+Suppression requires a matching complete labeled row on the same original
+page, either as one line or a sequence of one line per nonempty cell. Matching
+normalizes whitespace and pipe separators for comparison only. The expression,
+normalized value, unit and qualifier must agree, with no conflict in explicit
+metrics or periods. A period inherited from a table heading requires matching
+period evidence within the aligned native row before suppressing an amount.
+One-to-one matches retain the table record and native span.
+Repeated rows, conflicting values, isolated amounts and multiple plausible
+matches are preserved. A scale inherited from a header can therefore leave two
+candidates when page text alone cannot establish that scale.
+
+A flattened row such as `Revenue 100 200` can look like one space-grouped
+number. When a unique matching row proves two complete value cells, keep
+each table fact with its own native span. Count the single combined native
+candidate once in `duplicates_suppressed`. When the split is ambiguous,
+retain the native candidate with null normalization and no inferred link.
+A genuine grouped number in a single cell keeps its normal interpretation.
+Without matching table evidence the parser cannot reliably infer cell breaks.
+
+Rules target English terms, decimal points, Indian or international grouping
+and common numeric or English month dates. They cannot reliably resolve
+locale-dependent notation, OCR substitutions, complex merged headers, or
+expressions split across prose lines. Identifier filters are heuristic.
+Labeled section, page, account and phone numbers and some code patterns are
+excluded. Unlabeled 10–18 digit integers without metric or unit context are
+also skipped. These filters can miss real values or retain distractors.
+Extraction counts do not measure completeness or truth.
 
 ## Planned pipeline
 
