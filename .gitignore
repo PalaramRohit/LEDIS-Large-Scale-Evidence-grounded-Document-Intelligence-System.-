@@ -1,0 +1,30 @@
+# Python environments and tools
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Local credentials and runtime artifacts
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.faiss
+*.pdf
+data/**
+!data/uploads/
+!data/processed/
+!data/indexes/
+!data/*/.gitkeep
