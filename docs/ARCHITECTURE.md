@@ -9,7 +9,7 @@ is required.
 | Module | Owner | Role |
 | --- | --- | --- |
 | core | A, shared with B | Configuration, contracts, errors and pipeline signature |
-| engines | A | Future ingestion, extraction, deterministic facts, chunking and coverage |
+| engines | A | PDF ingestion. Extraction, deterministic facts, chunking and coverage are planned |
 | repository | A | SQLite bootstrap and the reader protocol for B |
 | intelligence | B | Future hybrid retrieval, summarization, contradictions, Q&A, verification and numerical analytics |
 | app.py | B | Future Streamlit dashboard |
@@ -17,7 +17,8 @@ is required.
 Models and configuration import no engines or repository code. Keep orchestration
 above the engines and storage layer. Intelligence should depend on the reader
 protocol and shared records. The [contract](INTEGRATION_CONTRACT.md) defines
-the public API and scope of this sprint.
+the public API and scope of this sprint. Ingestion runs independently today
+and stores PDF snapshots and JSON metadata under the upload directory.
 
 ## Planned execution
 

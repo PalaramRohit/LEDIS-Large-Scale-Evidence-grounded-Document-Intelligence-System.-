@@ -2,9 +2,9 @@
 
 Large-Scale, Evidence-Grounded Document Intelligence System
 
-Sprint 0 provides shared Python contracts, configuration and SQLite initialization
-for processing large document collections. The dashboard, pipeline execution,
-repository reads and writes for corpus records, and processing engines are pending.
+Sprint 1 adds [PDF ingestion](docs/INTEGRATION_CONTRACT.md#pdf-ingestion) to
+the shared contracts, configuration and SQLite initialization. Page extraction,
+the dashboard, pipeline execution and repository CRUD remain pending.
 
 ## Quick start
 
@@ -20,8 +20,8 @@ python -m repository.database
 ```
 
 The last command prints the initialized database path. It is safe to repeat.
-Tests use temporary databases. Only Pydantic v2 and pytest are needed for this
-sprint. No API key, PDF, OCR engine or network service is needed to run the tests.
+Tests use temporary databases and generate PDF fixtures with PyMuPDF.
+No API key, external PDF, OCR engine or network service is needed to run them.
 
 ## Configuration
 
@@ -49,7 +49,7 @@ SQLite database or its WAL files through a sync service.
 
 ## Later dependencies
 
-The frozen stack adds Streamlit, PyMuPDF, pdfplumber, pytesseract, OpenAI,
+The frozen stack adds Streamlit, pdfplumber, pytesseract, OpenAI,
 faiss-cpu, rank-bm25, pandas and Plotly as their modules are implemented.
 Tesseract OCR is a separate system executable. Install it and the required
 language data before enabling OCR processing. Set `LEDIS_TESSERACT_CMD` to its

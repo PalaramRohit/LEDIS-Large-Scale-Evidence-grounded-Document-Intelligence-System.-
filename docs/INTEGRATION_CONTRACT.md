@@ -28,6 +28,78 @@ assert fact.verification_status == "unverified"
 assert FactRecord.model_validate_json(fact.model_dump_json()) == fact
 ```
 
+## PDF ingestion
+
+Sprint 1 exposes `ingest_documents(file_paths, *, collection_id=None, config=None)`
+in `engines.ingestion`. Pass a string, Path or iterable of either. Omit the ID
+to generate a new one. A blank ID raises ValueError before processing. Settings
+default to `Config.from_env()`. The returned `IngestionResult` is specific to
+this stage. The database and full pipeline are untouched.
+
+```python
+import json
+from pathlib import Path
+from engines.ingestion import ingest_documents
+
+batch = ingest_documents(["report.pdf", Path("annex.pdf")], collection_id="review")
+print(batch.collection_id, batch.total_pages)
+for record in batch.documents:
+    stored_pdf = Path(record.source_path)
+    info = json.loads(stored_pdf.with_name("metadata.json").read_text(encoding="utf-8"))
+    print(record.document_id, stored_pdf, record.page_count, info["original_filename"])
+for path, existing_id in batch.duplicates:
+    print("Duplicate", path, existing_id)
+for error in batch.errors:
+    print(error.error_id, error.message)
+```
+
+For a single file use `ingest_documents(Path("report.pdf"))`. Each output tuple
+preserves input order. Pass `batch.documents` directly to the future extraction
+stage. Each DocumentRecord has a positive page count and an absolute stored
+PDF path. The derived `total_pages` property sums newly accepted pages only.
+
+The document ID is the lowercase SHA-256 hex digest of the original bytes.
+Uploads use `<upload_dir>/<sha256(collection_id UTF-8)>/<document_id>/`.
+The engine publishes `source.pdf` and `metadata.json` together. The JSON stores
+collection_id, document_id, original_filename, size_bytes, page_count and
+pdf_metadata (the standard PyMuPDF metadata dictionary). Use a private local
+upload directory. Filenames and metadata are untrusted display data.
+
+The first accepted copy wins. Later identical inputs, including across calls
+with the same ID and upload root, appear in `duplicates` as (input path,
+document ID) pairs. They leave the original manifest intact. Each additional
+distinct filename is stored in a separate `name-<hash>.json` file with an
+`original_filename` field beside the PDF. Different collections store
+independent copies. Count each (collection_id, document_id) once for coverage.
+
+### Retry after interruption
+
+Keep the collection ID and upload root. After ingestion stops, recover the
+published inputs even if the original paths or the batch result are gone.
+
+```python
+from engines.ingestion import recover_documents
+
+records = recover_documents("review")  # Pass config= if ingestion used overrides.
+for record in records:
+    print(record.document_id, record.source_path, record.page_count)
+```
+
+`recover_documents(collection_id, *, config=None)` returns a tuple of validated
+DocumentRecord values in document ID order, one per stored PDF. It checks
+the stored bytes and manifest and raises on a missing collection or damaged
+snapshot. Temporary staging directories are ignored. Recovery makes no new
+acceptances. Use the recovered set in place of earlier batches for that
+collection. The future coordinator must check page outcomes to select unfinished
+work. Retry inputs that never reached publication from the original files.
+
+Rejected inputs produce collection-scoped ProcessingError records with stage
+`ingestion`, a unique error ID and a message identifying the zero-based input
+index, path and reason. No document or page key exists for these failures.
+The engine rejects empty files, non-PDFs, PDFs requiring a password or parser
+repair, and zero-page documents. Inspection reads the catalog and metadata.
+Damage inside individual page streams may only surface during extraction.
+
 ## Planned pipeline
 
 ```python
